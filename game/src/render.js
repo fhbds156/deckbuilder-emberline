@@ -2,7 +2,7 @@
 // Big type, big cards, few elements per screen: the fight must read at a glance.
 
 import { CARDS, RELICS, ROOM_META, CARD_TYPES } from './data.js';
-import { cardCost, cardText, nodeById, reachableNodes } from './engine.js';
+import { cardCost, cardText, nodeById, reachableNodes, ASCENSIONS, runScore } from './engine.js';
 
 export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -94,8 +94,8 @@ export function enemySvg(e, size = 240) {
 export function cardHtml(card, opts = {}) {
   const def = CARDS[card.id];
   const rot = opts.rot || 0;
-  return `<div class="card ${def.type} ${def.rarity === 'rare' ? 'rare' : ''} ${opts.cls || ''}"
-      data-card="${card.uid}" style="transform: rotate(${rot}deg) translateY(${Math.abs(rot) * 2.2}px)"
+  return `<div class="card ${def.type} ${def.rarity} ${opts.cls || ''}"
+      data-card="${card.uid}" style="transform: rotate(${rot}deg) translateY(${Math.abs(rot) * 2.2}px);animation-delay:${(opts.deal || 0) * 35}ms"
       role="button" aria-label="${esc(def.name)}">
     <div class="cost">${cardCost(card)}</div>
     <div class="cname">${esc(def.name)}${card.upgraded ? '+' : ''}</div>
@@ -116,6 +116,7 @@ export function topbarHtml(run) {
     <span class="stat"><span class="ico">❤</span>${hpBar(run.hp, run.maxHp)}</span>
     <span class="stat"><span class="ico">⬣</span>${run.gold} gold</span>
     <span class="stat"><span class="ico">♜</span>Floor ${Math.max(1, run.floor)} / 10</span>
+    ${run.ascension ? `<span class="stat" style="color:#ff9db1">${'♨'.repeat(run.ascension + 1)} ${ASCENSIONS[run.ascension].name}</span>` : ''}
     <span class="stat">${relics}</span>
     <span class="spacer"></span>
     <button class="topbtn" data-action="deck">🂠 Deck (${run.deck.length})</button>
@@ -139,48 +140,67 @@ function statusChips(o, isPlayer, c) {
 const intentIcon = (intent) => ({ attack: '⚔', block: '⬢', buff: '▲', debuff: '▼' }[intent.kind]);
 
 // ---------- screens ----------
-export function titleHtml() {
+export function titleHtml(run) {
+  const asc = ASCENSIONS.map((a, i) =>
+    `<button class="ascbtn ${run && run.ascension === i ? 'on' : ''}" data-action="asc-${i}">${'♨'.repeat(i + 1)} ${a.name}</button>`).join('');
   return `<div class="screen" style="justify-content:center;align-items:center;padding-bottom:30px">
-    <div>${heroSvg(190)}</div>
+    <div class="hero-glow">${heroSvg(190)}</div>
     <h1 class="title">EMBERLINE</h1>
     <p class="subtitle">A roguelike deckbuilder — carry the last lantern up a burning tower.</p>
-    <div style="margin-top:30px"><button class="bigbtn" data-action="start">▶ &nbsp;Start the Climb</button></div>
+    <div style="margin-top:26px;display:flex;gap:16px;align-items:center">
+      <button class="bigbtn" data-action="start">▶ &nbsp;Start the Climb</button>
+      <button class="topbtn" data-action="daily" style="font-size:22px;padding:14px 26px">☀ Daily Seed</button>
+    </div>
+    <div class="ascrow"><span>DIFFICULTY</span>${asc}</div>
     <div class="howto">
-      <div><b>🂠 Build your deck</b><br>Win fights, draft 1 of 3 cards, and shape a deck of sparks, ash and oil.</div>
-      <div><b>⚔ Read the intents</b><br>Every enemy shows its next move. Spend 3 Energy a turn to block, burn and strike.</div>
-      <div><b>♜ Climb the tower</b><br>Pick your path through elites, shops and shrines — the First Keeper waits at the top.</div>
+      <div><b>🂠 Build your deck</b><br>36 cards of sparks, ash and oil — draft 1 of 3 after every fight, upgrade at rests, purge at shops.</div>
+      <div><b>⚔ Read the intents</b><br>Every enemy shows its next move. Block, burn, expose and drain them with 3 Energy a turn.</div>
+      <div><b>♜ Climb the tower</b><br>Branching paths through elites, shops and shrines, 12 relics to find — the First Keeper waits at the top.</div>
     </div>
     <p class="subtitle" style="font-size:18px;margin-top:24px">Mouse or keys 1–9 to play cards · E ends turn · click an enemy to target</p>
   </div>`;
 }
 
+const burstHtml = () => Array.from({ length: 14 }, (_, i) => {
+  const ang = (i / 14) * Math.PI * 2;
+  const dist = 74 + (i % 4) * 26;
+  return `<span class="spark" style="--dx:${Math.round(Math.cos(ang) * dist)}px;--dy:${Math.round(Math.sin(ang) * dist - 34)}px;animation-delay:${(i % 5) * 28}ms"></span>`;
+}).join('');
+const flamesHtml = () => `<div class="flames">${'<span></span>'.repeat(7)}</div>`;
+
 export function combatHtml(run) {
   const c = run.combat;
   const enemies = c.enemies.map((e) => {
-    const floaters = run.floaters.filter((f) => f.target === e.uid)
-      .map((f) => `<div class="floater ${f.kind}">${esc(f.text)}</div>`).join('');
+    const myFloaters = run.floaters.filter((f) => f.target === e.uid);
+    const floaters = myFloaters
+      .map((f, i) => `<div class="floater ${f.kind}" style="margin-left:${(i - (myFloaters.length - 1) / 2) * 96}px;margin-top:${i * 54}px">${esc(f.text)}</div>`).join('');
+    const hit = myFloaters.some((f) => f.kind === 'dmg');
     if (e.hp <= 0) return `<div class="fighter enemy" style="opacity:.25">
       <div class="name">${esc(e.name)}</div>${enemySvg(e, 158)}<div class="shadow"></div>
       <div class="statusrow"><span class="chip">✕ defeated</span></div></div>`;
-    return `<div class="fighter enemy ${c.targetUid === e.uid ? 'targeted' : ''}" data-enemy="${e.uid}">
-      <div class="intent ${e.intent.kind}">${intentIcon(e.intent)} ${esc(e.intent.label)}</div>
+    const big = e.intent.kind === 'attack' && e.intent.value * (e.intent.hits || 1) >= 13;
+    return `<div class="fighter enemy ${c.targetUid === e.uid ? 'targeted' : ''} ${hit ? 'hit' : ''}" data-enemy="${e.uid}">
+      <div class="intent ${e.intent.kind} ${big ? 'big' : ''}">${intentIcon(e.intent)} ${esc(e.intent.label)}</div>
       <div class="name">${esc(e.name)}${e.elite ? ' ☠' : ''}${e.boss ? ' ♜' : ''}</div>
-      ${enemySvg(e, e.boss ? 234 : 196)}<div class="shadow"></div>
+      <div class="sprite bob">${enemySvg(e, e.boss ? 234 : 196)}${e.burn > 0 ? flamesHtml() : ''}${hit ? `<div class="burst">${burstHtml()}</div>` : ''}</div>
+      <div class="shadow"></div>
       ${hpBar(e.hp, e.maxHp, 'ehp')}
       <div class="statusrow">${statusChips(e, false, c)}</div>${floaters}</div>`;
   }).join('');
   const n = c.hand.length;
   const hand = c.hand.map((card, i) => cardHtml(card, {
-    rot: (i - (n - 1) / 2) * 4.2, key: i + 1,
+    rot: (i - (n - 1) / 2) * 4.2, key: i + 1, deal: i,
     cls: `${cardCost(card) > c.energy ? 'unplayable' : ''} ${c.selectedUid === card.uid ? 'selected' : ''}`,
   })).join('');
   const heroFloaters = run.floaters.filter((f) => f.target === 'player')
     .map((f) => `<div class="floater ${f.kind}">${esc(f.text)}</div>`).join('');
+  const heroHit = run.floaters.some((f) => f.target === 'player' && f.kind === 'hurt');
   return `<div class="screen">
     <div id="arena">
-      <div class="fighter" id="hero">
+      <div class="fighter ${heroHit ? 'hit' : ''}" id="hero">
         <div class="name">The Lantern-Keeper</div>
-        ${heroSvg(202)}<div class="shadow"></div>
+        <div class="sprite bob hero-glow">${heroSvg(202)}${heroHit ? `<div class="burst">${burstHtml()}</div>` : ''}</div>
+        <div class="shadow"></div>
         ${hpBar(run.hp, run.maxHp, 'ehp')}
         <div class="statusrow">${statusChips(null, true, c)}</div>${heroFloaters}
       </div>
@@ -286,12 +306,20 @@ export function eventHtml(run) {
 
 export function endHtml(run, won) {
   const s = run.stats;
+  const score = runScore(run, won);
+  let best = 0;
+  try {
+    best = Number(localStorage.getItem('emberline-best') || 0);
+    if (score > best) { best = score; localStorage.setItem('emberline-best', String(best)); }
+  } catch { /* storage optional */ }
   return `<div class="screen"><div class="panelwrap">
-    <div>${won ? heroSvg(170) : enemySvg({ name: 'The First Keeper', shape: 'boss', hue: 45 }, 170)}</div>
+    <div class="hero-glow">${won ? heroSvg(170) : enemySvg({ name: 'The First Keeper', shape: 'boss', hue: 45 }, 170)}</div>
     <h2>${won ? '✦ THE TOWER IS LIT ✦' : '☁ The Lantern Goes Out'}</h2>
     <p class="sub">${won
       ? 'The First Keeper bows and steps aside. Dawn pours down the stairwell — the climb is yours.'
-      : `Your flame dies on floor ${run.floor}. The tower keeps its secrets… this time.`}</p>
+      : `Your flame dies on floor ${run.floor}. The tower keeps its secrets… this time.`}<br>
+      <b style="color:var(--gold);font-size:30px">Score ${score.toLocaleString()}</b>
+      <span style="color:var(--muted)">· ${ASCENSIONS[run.ascension].name} difficulty${best > score ? ` · best ${best.toLocaleString()}` : ' · new best!'}</span></p>
     <div class="summary">
       <div><b>${run.floor}</b><span>FLOOR REACHED</span></div>
       <div><b>${s.combats}</b><span>FIGHTS WON</span></div>

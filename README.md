@@ -9,11 +9,12 @@
 ## Features
 
 - **Branching tower map** — 9 floors of combat / elite / rest / shop / event rooms, all paths ending at the boss.
-- **Intent-reading turn combat** — hand of cards, 3-Energy turns, draw / discard / exhaust piles, Block, Burn, Exposed, Dimmed and Strength.
-- **24 original cards** across attack / skill / power, with rarity tiers and upgrades at rest sites.
-- **Deckbuilding loop** — draft 1 of 3 after combat, buy cards and relics with gold, heal or temper at rests, gamble at events.
-- **6 relics**, 8 enemy kinds plus 2 elites and a 118-HP boss with a six-move pattern.
-- **Big, legible UI** — large fanned cards, a glowing Energy orb, intent bubbles and HP bars readable at a glance; hand-drawn inline-SVG characters, drifting embers, floating damage, and WebAudio sound. No network requests, no external assets.
+- **Intent-reading turn combat** — hand of cards, 3-Energy turns, draw / discard / exhaust piles, Block, Burn, Exposed, Dimmed and Strength, with floating damage, particle bursts and burning-enemy flames.
+- **36 original cards** across attack / skill / power, with rarity tiers, upgrades at rest sites, and Lifesteal / Retain / Ethereal mechanics.
+- **Deckbuilding loop** — draft 1 of 3 after combat, buy cards and relics with gold, heal or temper at rests, gamble at 6 story events.
+- **12 relics** (including a Phoenix Feather revive), 10 enemy kinds plus 3 elites and a 118-HP boss with a six-move pattern.
+- **Three difficulties + daily seed** — Ember / Blaze / Inferno scale enemy HP and attack for a higher run score; best score is kept between runs.
+- **Big, legible UI** — large fanned cards with deal-in animation, a glowing Energy orb, intent bubbles and HP bars readable at a glance; hand-drawn inline-SVG characters, moonlit tower backdrop, drifting embers, and WebAudio sound. No network requests, no external assets.
 
 ## How to play
 

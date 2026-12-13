@@ -36,18 +36,18 @@ const sfx = {
   win: () => [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => beep(f, 0.16), i * 110)),
 };
 
-// Drifting embers + lit tower windows behind the game.
+// Drifting embers, moon, rooftops and lit tower windows behind the game.
 (function backdrop() {
   const el = document.getElementById('backdrop');
-  let html = '<div class="tower"></div>';
-  for (let i = 0; i < 14; i++) {
-    const x = 46 + Math.random() * 8; const y = 8 + i * 6.2;
-    html += `<div class="win" style="left:${x}%;top:${y}%;opacity:${0.35 + Math.random() * 0.6}"></div>`;
+  let html = '<div class="moon"></div><div class="tower"></div><div class="roofs"></div>';
+  for (let i = 0; i < 22; i++) {
+    const x = 45 + Math.random() * 10; const y = 6 + i * 4.1;
+    html += `<div class="win" style="left:${x}%;top:${y}%;opacity:${0.35 + Math.random() * 0.65}"></div>`;
   }
-  for (let i = 0; i < 34; i++) {
-    const s = 3 + Math.random() * 5;
+  for (let i = 0; i < 52; i++) {
+    const s = 3 + Math.random() * 6;
     html += `<div class="ember-dot" style="left:${Math.random() * 100}%;bottom:-12px;width:${s}px;height:${s}px;
-      animation-duration:${7 + Math.random() * 9}s;animation-delay:${-Math.random() * 12}s"></div>`;
+      animation-duration:${6 + Math.random() * 9}s;animation-delay:${-Math.random() * 12}s"></div>`;
   }
   el.innerHTML = html;
 })();
@@ -59,8 +59,9 @@ let floaterTimer = null;
 
 function render() {
   topbar.innerHTML = topbarHtml(run);
+  document.body.classList.toggle('lowhp', run.screen === 'combat' && run.hp <= run.maxHp * 0.25);
   stage.innerHTML =
-    run.screen === 'title' ? titleHtml()
+    run.screen === 'title' ? titleHtml(run)
     : run.screen === 'map' ? mapHtml(run)
     : run.screen === 'combat' ? combatHtml(run)
     : run.screen === 'reward' ? rewardHtml(run)
@@ -130,7 +131,16 @@ document.addEventListener('click', (ev) => {
   if (!actionEl) return;
   const action = actionEl.dataset.action;
   if (action === 'start') { run.screen = 'map'; sfx.win(); render(); }
-  else if (action === 'restart') { run = newRun(Math.floor(Math.random() * 1e9)); run.screen = 'map'; render(); }
+  else if (action.startsWith('asc-')) {
+    const asc = Number(action.slice(4));
+    run = newRun(seed, asc); render();
+  }
+  else if (action === 'daily') {
+    const d = new Date();
+    const dailySeed = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+    run = newRun(dailySeed, run.ascension); run.screen = 'map'; sfx.win(); render();
+  }
+  else if (action === 'restart') { run = newRun(Math.floor(Math.random() * 1e9), run.ascension); run.screen = 'map'; render(); }
   else if (action === 'endturn' && run.screen === 'combat') {
     const before = run.hp; endTurn(run);
     if (run.hp < before) sfx.hit(); else sfx.turn();
@@ -191,38 +201,50 @@ function stageShot(name) {
     run.screen = 'map';
   } else if (name === 'reward') {
     growDeck(); run.hp = 51; run.floor = 3;
-    run.reward = { gold: 27, relic: null,
-      cards: [makeCard('phoenix'), makeCard('wildfire', true), makeCard('aegis')] };
+    run.relics.push('cinder_heart');
+    run.reward = { gold: 68, relic: 'cinder_heart',
+      cards: [makeCard('phoenix'), makeCard('sunfall'), makeCard('heart_of_coals', true)] };
     run.screen = 'reward';
   } else if (name === 'boss') {
     growDeck(); ['nova', 'inferno', 'comet'].forEach((id) => run.deck.push(makeCard(id)));
-    run.hp = 47; run.floor = 10; run.relics.push('oil_flask');
+    run.hp = 47; run.floor = 10; run.relics.push('oil_flask', 'glass_lantern');
     enterNode(run, 'boss');
     const c = run.combat;
-    c.enemies[0].hp = 96; c.enemies[0].burn = 5; c.enemies[0].intent = c.enemies[0].pattern[0];
+    c.enemies[0].hp = 74; c.enemies[0].burn = 9; c.enemies[0].exposed = 2;
+    c.enemies[0].intent = c.enemies[0].pattern[4]; // Attack 17 — big pulsing intent
     c.hand = [makeCard('nova'), makeCard('phoenix'), makeCard('aegis'), makeCard('kindle', true), makeCard('soot_step')];
-    c.energy = 3; c.playerBlock = 8; c.playerStrength = 2;
+    c.energy = 3; c.playerBlock = 8; c.playerStrength = 4;
+    c.selectedUid = c.hand[0].uid; c.targetUid = c.enemies[0].uid;
     c.discardPile = [makeCard('spark'), makeCard('guard'), makeCard('flare'), makeCard('ember_arc')];
-    run.message = 'The First Keeper raises its lantern — Attack 13 incoming. Block, or burn it down.';
-  } else { // combat cover
+    run.floaters = [
+      { target: c.enemies[0].uid, text: '-22', kind: 'dmg' },
+      { target: c.enemies[0].uid, text: '♨ 9', kind: 'dmg' },
+    ];
+    run.message = 'Phoenix Dive lands! Attack 17 incoming — block, or burn it down.';
+  } else { // combat cover — frozen mid-strike
     growDeck(); run.hp = 63; run.floor = 2;
     const first = run.map.nodes.find((n) => n.row === 1 && n.type === 'combat')
       || run.map.nodes.find((n) => n.row === 0);
     enterNode(run, first.id);
     const c = run.combat;
-    // Two readable enemies with clear attack intents.
-    if (c.enemies.length === 1) { /* keep single-enemy fights as rolled */ }
     c.enemies.forEach((e, i) => {
       e.intent = e.pattern.find((p) => p.kind === 'attack') || e.pattern[0];
-      e.hp = Math.max(9, e.maxHp - (i === 0 ? 11 : 5));
+      e.hp = Math.max(9, e.maxHp - (i === 0 ? 14 : 5));
     });
-    if (c.enemies[0]) c.enemies[0].burn = 4;
+    if (c.enemies[0]) { c.enemies[0].burn = 6; c.enemies[0].exposed = 2; }
+    if (c.enemies[1]) c.enemies[1].burn = 3;
     c.hand = [makeCard('ember_arc'), makeCard('spark'), makeCard('cinder_wall'),
       makeCard('kindle'), makeCard('twin_spark')];
-    c.energy = 3; c.playerBlock = 5;
-    c.discardPile = [makeCard('guard'), makeCard('flare')];
+    c.energy = 1; c.playerBlock = 11; c.playerStrength = 2;
+    c.selectedUid = c.hand[4].uid;
+    c.discardPile = [makeCard('guard'), makeCard('flare'), makeCard('ember_bite')];
     c.targetUid = c.enemies[0]?.uid;
-    run.message = 'Enemies show their intent above their heads. Click a card, then a target.';
+    run.floaters = c.enemies[0] ? [
+      { target: c.enemies[0].uid, text: '-13', kind: 'dmg' },
+      { target: c.enemies[0].uid, text: '+6 ♨', kind: 'dmg' },
+      { target: 'player', text: '+5', kind: 'heal' },
+    ] : [];
+    run.message = `Ember Arc cracks the ${c.enemies[0]?.name || 'enemy'} open — Exposed and burning!`;
   }
   render();
 }

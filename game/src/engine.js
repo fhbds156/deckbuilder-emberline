@@ -33,6 +33,8 @@ export function cardFx(card) {
 export const cardCost = (card) => Math.max(0, cardDef(card).cost - (card.upgraded && cardDef(card).cost >= 2 ? 1 : 0));
 export function cardText(card) {
   const fx = cardFx(card); const parts = [];
+  if (fx.retain) parts.push('Retain.');
+  if (fx.ethereal) parts.push('Ethereal.');
   if (fx.dmg) parts.push(`Deal ${fx.dmg} damage${fx.hits > 1 ? ` ${fx.hits} times` : ''}${fx.all ? ' to ALL enemies' : ''}.`);
   if (fx.block) parts.push(`Gain ${fx.block} Block.`);
   if (fx.burn) parts.push(`Apply ${fx.burn} Burn${fx.all && !fx.dmg ? ' to ALL enemies' : ''}.`);
@@ -44,14 +46,22 @@ export function cardText(card) {
   if (fx.draw) parts.push(`Draw ${fx.draw} card${fx.draw > 1 ? 's' : ''}.`);
   if (fx.energy) parts.push(`Gain ${fx.energy} Energy.`);
   if (fx.heal) parts.push(`Heal ${fx.heal} HP.`);
+  if (fx.lifesteal) parts.push('Heal equal to damage dealt.');
   if (fx.exhaustSelf) parts.push('Exhaust.');
   return parts.join(' ');
 }
 
-export function newRun(seed) {
+// Difficulty tiers: Ember (normal), Blaze, Inferno — tougher enemies, higher score.
+export const ASCENSIONS = [
+  { name: 'Ember', hpScale: 1, atkBonus: 0, scoreMult: 1 },
+  { name: 'Blaze', hpScale: 1.15, atkBonus: 1, scoreMult: 1.5 },
+  { name: 'Inferno', hpScale: 1.3, atkBonus: 2, scoreMult: 2 },
+];
+
+export function newRun(seed, ascension = 0) {
   const rng = mulberry32(seed);
   const run = {
-    seed, rng, screen: 'title', hp: 80, maxHp: 80, gold: 99,
+    seed, rng, ascension, screen: 'title', hp: 80, maxHp: 80, gold: 99,
     deck: STARTER_DECK.map((id) => makeCard(id)),
     relics: [], floor: 0, map: null, nodeId: null,
     combat: null, reward: null, shop: null, event: null, rest: null,
@@ -120,11 +130,15 @@ const pick = (run, arr) => arr[Math.floor(run.rng() * arr.length)];
 
 function spawnEnemy(run, id, floorScale) {
   const def = ENEMIES[id];
-  const hp = Math.round(def.hp * (def.boss ? 1 : 1 + floorScale * 0.04));
+  const asc = ASCENSIONS[run.ascension] || ASCENSIONS[0];
+  const hp = Math.round(def.hp * (def.boss ? 1 : 1 + floorScale * 0.04) * asc.hpScale);
+  const pattern = def.pattern.map((p) => p.kind === 'attack' && asc.atkBonus
+    ? { ...p, value: p.value + asc.atkBonus, label: `Attack ${p.value + asc.atkBonus}${p.hits > 1 ? `×${p.hits}` : ''}` }
+    : p);
   return {
     uid: uid++, id, name: def.name, shape: def.shape, hue: def.hue,
     hp, maxHp: hp, block: 0, burn: 0, exposed: 0, dimmed: 0, strength: 0,
-    pattern: def.pattern, step: Math.floor(run.rng() * def.pattern.length),
+    pattern, step: Math.floor(run.rng() * def.pattern.length),
     elite: !!def.elite, boss: !!def.boss, intent: null,
   };
 }
@@ -133,11 +147,11 @@ export function startCombat(run, node) {
   const floor = node.row + 1;
   let ids;
   if (node.type === 'boss') ids = ['first_keeper'];
-  else if (node.type === 'elite') ids = [pick(run, ['furnace_brute', 'mirror_duelist'])];
+  else if (node.type === 'elite') ids = [pick(run, ['furnace_brute', 'mirror_duelist', 'gilded_warden'])];
   else {
-    const pool = floor <= 2 ? ['cinder_wisp', 'soot_moth', 'ash_hound']
-      : floor <= 5 ? ['ash_hound', 'stair_knight', 'soot_moth', 'cinder_wisp']
-      : ['kiln_golem', 'bell_wraith', 'stair_knight', 'ash_hound'];
+    const pool = floor <= 2 ? ['cinder_wisp', 'soot_moth', 'ash_hound', 'ember_imp']
+      : floor <= 5 ? ['ash_hound', 'stair_knight', 'soot_moth', 'cinder_wisp', 'chimney_bat', 'ember_imp']
+      : ['kiln_golem', 'bell_wraith', 'stair_knight', 'ash_hound', 'ash_acolyte', 'tar_brute'];
     ids = run.rng() < 0.45 ? [pick(run, pool), pick(run, pool)] : [pick(run, pool)];
     if (ids.length === 2 && ids[0] === ids[1] && run.rng() < 0.5) ids[1] = pick(run, pool);
   }
@@ -150,6 +164,9 @@ export function startCombat(run, node) {
     blockPerTurn: 0, burnAllPerTurn: 0, selectedUid: null, targetUid: null, over: false,
   };
   if (run.relics.includes('brass_key')) c.playerBlock += 6;
+  if (run.relics.includes('glass_lantern')) c.playerStrength += 2;
+  if (run.relics.includes('cinder_heart')) for (const e of c.enemies) e.burn += 3;
+  if (run.relics.includes('soot_cloak')) for (const e of c.enemies) e.exposed += 1;
   run.combat = c; run.screen = 'combat';
   for (const e of c.enemies) e.intent = e.pattern[e.step % e.pattern.length];
   startPlayerTurn(run, true);
@@ -173,6 +190,7 @@ function startPlayerTurn(run, first = false) {
   c.turn++;
   c.playerBlock = first ? c.playerBlock : 0;
   if (c.blockPerTurn) c.playerBlock += c.blockPerTurn;
+  if (run.relics.includes('warm_stone') && !first) run.hp = Math.min(run.maxHp, run.hp + 2);
   if (c.burnAllPerTurn) for (const e of c.enemies) if (e.hp > 0) e.burn += c.burnAllPerTurn;
   c.energy = c.maxEnergy + (first && run.relics.includes('oil_flask') ? 1 : 0);
   drawCards(run, 5 + (first && run.relics.includes('twin_lens') ? 1 : 0));
@@ -225,11 +243,16 @@ export function playCard(run, cardUid, targetUid) {
   if (needsTarget(card) && targets.length === 0) targets = [alive[0]];
   c.energy -= cost; c.hand.splice(idx, 1);
   run.stats.cardsPlayed++;
+  let dealt = 0;
   for (const e of targets) {
-    if (fx.dmg) for (let h = 0; h < (fx.hits || 1); h++) if (e.hp > 0) damageEnemy(run, e, fx.dmg);
+    if (fx.dmg) for (let h = 0; h < (fx.hits || 1); h++) if (e.hp > 0) dealt += damageEnemy(run, e, fx.dmg);
     if (fx.burn) e.burn += fx.burn;
     if (fx.exposed) e.exposed += fx.exposed;
     if (fx.dimmed) e.dimmed += fx.dimmed;
+  }
+  if (fx.lifesteal && dealt > 0) {
+    run.hp = Math.min(run.maxHp, run.hp + dealt);
+    run.floaters.push({ target: 'player', text: `+${dealt}`, kind: 'heal' });
   }
   if (card.id === 'smoke_veil' && alive[0]) alive[0].dimmed += fx.dimmed || 0;
   if (fx.block) c.playerBlock += fx.block;
@@ -248,7 +271,15 @@ export function playCard(run, cardUid, targetUid) {
 
 export function endTurn(run) {
   const c = run.combat; if (!c || c.over) return;
-  c.discardPile.push(...c.hand); c.hand = [];
+  // Retain cards stay in hand; Ethereal cards exhaust; the rest discard.
+  const kept = [];
+  for (const card of c.hand) {
+    const fx = cardFx(card);
+    if (fx.retain) kept.push(card);
+    else if (fx.ethereal) c.exhaustPile.push(card);
+    else c.discardPile.push(card);
+  }
+  c.hand = kept;
   // Enemies act on their shown intents. Burn ticks first.
   for (const e of c.enemies) {
     if (e.hp <= 0) continue;
@@ -278,6 +309,12 @@ export function endTurn(run) {
 
 function checkCombatEnd(run) {
   const c = run.combat;
+  if (run.hp <= 0 && run.relics.includes('phoenix_feather') && !run.featherUsed) {
+    run.featherUsed = true;
+    run.hp = Math.ceil(run.maxHp / 2);
+    run.floaters.push({ target: 'player', text: 'REVIVED!', kind: 'heal' });
+    run.message = 'The Phoenix Feather burns — you rise at half HP!';
+  }
   if (run.hp <= 0) { c.over = true; run.screen = 'defeat'; return true; }
   if (c.enemies.every((e) => e.hp <= 0)) {
     c.over = true; run.stats.combats++;
@@ -287,6 +324,7 @@ function checkCombatEnd(run) {
     let gold = c.nodeType === 'boss' ? 0 : c.nodeType === 'elite' ? 55 + Math.floor(run.rng() * 25)
       : 18 + Math.floor(run.rng() * 16);
     if (run.relics.includes('gilded_wick')) gold = Math.round(gold * 1.25);
+    if (run.relics.includes('miser_purse')) gold += Math.min(25, Math.floor(run.gold * 0.1));
     run.gold += gold; run.stats.goldEarned += gold;
     if (c.nodeType === 'boss') { run.screen = 'victory'; return true; }
     run.reward = {
@@ -297,6 +335,14 @@ function checkCombatEnd(run) {
     return true;
   }
   return false;
+}
+
+export function runScore(run, won) {
+  const s = run.stats;
+  const base = run.floor * 100 + s.combats * 50 + s.elites * 150
+    + s.damageDealt + s.goldEarned + run.deck.length * 10 + run.relics.length * 75
+    + (won ? 1000 + run.hp * 5 : 0);
+  return Math.round(base * (ASCENSIONS[run.ascension] || ASCENSIONS[0]).scoreMult);
 }
 
 export function rollRewardCards(run) {
